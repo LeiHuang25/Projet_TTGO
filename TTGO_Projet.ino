@@ -1,49 +1,44 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h>
+#include <math.h>
 #include "config.h"
 
 Adafruit_ST7789 screen(
-    PIN_TFT_CS,
-    PIN_TFT_DC,
-    PIN_TFT_MOSI,
-    PIN_TFT_SCLK,
-    PIN_TFT_RST
+    PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_MOSI, PIN_TFT_SCLK, PIN_TFT_RST
 );
 
-constexpr unsigned long BLINK_INTERVAL_MS = 1000;
-
-bool ledOn = false;
-unsigned long lastBlinkAt = 0;
+constexpr int PIN_TEMP = 32;
+constexpr int PIN_LIGHT = 33;
+constexpr int SEUIL_LUMIERE = 40;   
+constexpr float BETA = 3950.0;
 
 void setup() {
     Serial.begin(115200);
-    Serial.println("TTGO OK");
-
     pinMode(PIN_LED, OUTPUT);
-    digitalWrite(PIN_LED, LOW);
-
     pinMode(PIN_TFT_BACKLIGHT, OUTPUT);
-    digitalWrite(PIN_TFT_BACKLIGHT, LOW);
 
     screen.init(135, 240);
     screen.setRotation(1);
     screen.fillScreen(ST77XX_BLACK);
-    screen.setTextColor(ST77XX_WHITE);
-    screen.setTextSize(3);
-    screen.setCursor(25, 55);
-    screen.print("TTGO OK");
-
+    screen.setTextColor(ST77XX_WHITE, ST77XX_BLACK);
+    screen.setTextSize(2);
     digitalWrite(PIN_TFT_BACKLIGHT, HIGH);
-    lastBlinkAt = millis();
 }
 
 void loop() {
-    const unsigned long now = millis();
+    const int brut = constrain(analogRead(PIN_TEMP), 1, 4094);
+    const float r = 10000.0 * (4095.0 / brut - 1.0);
+    const float temp = 1.0 / (log(r / 10000.0) / BETA + 1.0 / 298.15) - 273.15;
 
-    if (now - lastBlinkAt >= BLINK_INTERVAL_MS) {
-        lastBlinkAt = now;
-        ledOn = !ledOn;
-        digitalWrite(PIN_LED, ledOn ? HIGH : LOW);
-        Serial.println(ledOn ? "LED ON" : "LED OFF");
-    }
+    const int lumiere = map(analogRead(PIN_LIGHT), 0, 4095, 0, 100);
+    const bool sombre = lumiere < SEUIL_LUMIERE;
+    digitalWrite(PIN_LED, sombre ? HIGH : LOW);
+
+    screen.setCursor(10, 20);
+    screen.printf("Temp: %5.1f C ", temp);
+    screen.setCursor(10, 55);
+    screen.printf("Lum:  %3d %%  ", lumiere);
+    screen.setCursor(10, 90);
+    screen.print(sombre ? "LED: ON " : "LED: OFF");
+    delay(500);
 }

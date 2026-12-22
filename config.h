@@ -8,3 +8,4 @@ constexpr int PIN_TFT_CS = 5;
 constexpr int PIN_TFT_DC = 16;
 constexpr int PIN_TFT_RST = 23;
 constexpr int PIN_TFT_BACKLIGHT = 4;
+constexpr int PIN_TEMPERATURE = 32;
