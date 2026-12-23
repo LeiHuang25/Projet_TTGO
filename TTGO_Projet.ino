@@ -18,6 +18,7 @@ WebServer serveur(80);
 
 float derniereTemp = 0;
 int derniereLumiere = 0;
+unsigned long dernierChoc = 0;
 
 constexpr int PIN_LIGHT = 33;
 constexpr float BETA = 3950.0;
@@ -184,8 +185,9 @@ void remplirCapteur(JsonObject capteur, const char* id, const char* type,
 void remplirVibration(JsonObject capteur) {
     capteur["id"] = "vib0";
     capteur["type"] = "vibration";
-    capteur["unit"] = "count";
-    capteur["value"] = nombreImpulsionsVibration;
+    capteur["unit"] = "bool";
+    capteur["value"] = nombreImpulsionsVibration > 0 && millis() - dernierChoc < 2000;
+    capteur["count"] = nombreImpulsionsVibration;
     capteur["valid"] = true;
 }
 
@@ -222,6 +224,7 @@ void actualiserVibration() {
 
     if (impulsions != nombreImpulsionsVibration) {
         nombreImpulsionsVibration = impulsions;
+        dernierChoc = maintenant;
         debutAffichage = maintenant;
 
         if (!messageAffiche) {
