@@ -319,6 +319,14 @@ void setup() {
         serveur.send(200, "application/json", json);
     });
 
+    serveur.on("/api/v1/sensors/vib0", HTTP_DELETE, []() {
+        portENTER_CRITICAL(&verrouVibration);
+        impulsionsVibration = 0;
+        portEXIT_CRITICAL(&verrouVibration);
+        nombreImpulsionsVibration = 0;
+        serveur.send(204);
+    });
+
     serveur.begin();
 }
 
