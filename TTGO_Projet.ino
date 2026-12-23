@@ -4,6 +4,8 @@
 #include <math.h>
 #include <WiFi.h>
 #include <ArduinoJson.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/portmacro.h>
 
 #include "config.h"
 #include "secrets.h"
@@ -22,12 +24,20 @@ constexpr float BETA = 3950.0;
 
 bool modeAuto = true;
 bool seuilConfigure = true;
+bool tempValide = false;
 
 bool ledOn = false;
 float seuil = 25.0;
 float hysteresis = 0.5f;
 bool utiliserLumiere = false;
 bool declencherEnDessous = false;
+
+constexpr int PIN_VIBRATION = 27;
+constexpr unsigned long DUREE_AFFICHAGE_VIBRATION_MS = 1000;
+
+portMUX_TYPE verrouVibration = portMUX_INITIALIZER_UNLOCKED;
+volatile uint32_t impulsionsVibration = 0;
+uint32_t nombreImpulsionsVibration = 0;
 
 bool appliquerSeuil(float valeur, bool etatActuel) {
     if (declencherEnDessous) {
@@ -158,9 +168,84 @@ void envoyerCapteur(const char* id, const char* type,
     serveur.send(200, "application/json", json);
 }
 
+void remplirCapteur(JsonObject capteur, const char* id, const char* type,
+                    const char* unite, float valeur, bool valide) {
+    capteur["id"] = id;
+    capteur["type"] = type;
+    capteur["unit"] = unite;
+    if (valide) {
+        capteur["value"] = roundf(valeur * 10.0f) / 10.0;   // un chiffre apres la virgule
+    } else {
+        capteur["value"] = nullptr;
+    }
+    capteur["valid"] = valide;
+}
+
+void remplirVibration(JsonObject capteur) {
+    capteur["id"] = "vib0";
+    capteur["type"] = "vibration";
+    capteur["unit"] = "count";
+    capteur["value"] = nombreImpulsionsVibration;
+    capteur["valid"] = true;
+}
+
+void envoyerCapteurs() {
+    JsonDocument reponse;
+    JsonArray liste = reponse["sensors"].to<JsonArray>();
+
+    remplirCapteur(liste.add<JsonObject>(), "temp0", "temperature", "celsius",
+                   derniereTemp, tempValide);
+    remplirCapteur(liste.add<JsonObject>(), "light0", "light", "percent",
+                   derniereLumiere, true);
+    remplirVibration(liste.add<JsonObject>());
+
+    String json;
+    serializeJson(reponse, json);
+    serveur.send(200, "application/json", json);
+}
+
+void IRAM_ATTR detecterChoc() {
+    portENTER_CRITICAL_ISR(&verrouVibration);
+    ++impulsionsVibration;
+    portEXIT_CRITICAL_ISR(&verrouVibration);
+}
+
+void actualiserVibration() {
+    static bool messageAffiche = false;
+    static unsigned long debutAffichage = 0;
+
+    portENTER_CRITICAL(&verrouVibration);
+    const uint32_t impulsions = impulsionsVibration;
+    portEXIT_CRITICAL(&verrouVibration);
+
+    const unsigned long maintenant = millis();
+
+    if (impulsions != nombreImpulsionsVibration) {
+        nombreImpulsionsVibration = impulsions;
+        debutAffichage = maintenant;
+
+        if (!messageAffiche) {
+            screen.setCursor(10, 0);
+            screen.print("VIBRATION !");
+            messageAffiche = true;
+        }
+    }
+
+    if (messageAffiche &&
+        maintenant - debutAffichage >= DUREE_AFFICHAGE_VIBRATION_MS) {
+        screen.fillRect(10, 0, 144, 16, ST77XX_BLACK);
+        messageAffiche = false;
+    }
+}
+
+
 void setup() {
+    Serial.begin(115200);
+
     pinMode(PIN_LED, OUTPUT);
     pinMode(PIN_TFT_BACKLIGHT, OUTPUT);
+    pinMode(PIN_VIBRATION, INPUT_PULLUP);
+    attachInterrupt(PIN_VIBRATION, detecterChoc, FALLING);
 
     screen.init(135, 240);
     screen.setRotation(1);
@@ -172,12 +257,6 @@ void setup() {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-
-    serveur.on("/api/v1/sensors", HTTP_GET, []() {
-        String json = "{\"temperature\":" + String(derniereTemp, 1);
-        json += ",\"lumiere\":" + String(derniereLumiere) + "}";
-        serveur.send(200, "application/json", json);
-    });
 
     serveur.on("/api/v1/sensors/temp0", HTTP_GET, []() {
         envoyerCapteur("temp0", "temperature", "celsius", derniereTemp);
@@ -214,14 +293,41 @@ void setup() {
         serveur.send(204);
     });
 
+    serveur.on("/api/v1/health", HTTP_GET, []() {
+        JsonDocument reponse;
+        reponse["uptime_s"] = millis() / 1000UL;
+        reponse["rssi"] = WiFi.RSSI();
+        reponse["free_heap"] = ESP.getFreeHeap();
+        reponse["version"] = "1.0.0";
+
+        String json;
+        serializeJson(reponse, json);
+        serveur.send(200, "application/json", json);
+    });
+
+    serveur.on("/api/v1/sensors", HTTP_GET, envoyerCapteurs);
+
+    serveur.on("/api/v1/sensors/vib0", HTTP_GET, []() {
+        JsonDocument reponse;
+        remplirVibration(reponse.to<JsonObject>());
+
+        String json;
+        serializeJson(reponse, json);
+        serveur.send(200, "application/json", json);
+    });
+
     serveur.begin();
 }
 
 void loop() {
+    actualiserVibration();
     serveur.handleClient();
-    const int brut = constrain(analogRead(PIN_TEMPERATURE), 1, 4094);
+
+    const int lectureTemp = analogRead(PIN_TEMPERATURE);
+    const int brut = constrain(lectureTemp, 1, 4094);
     const float r = 10000.0 * (4095.0 / brut - 1.0);
     const float temp = 1.0 / (log(r / 10000.0) / BETA + 1.0 / 298.15) - 273.15;
+    tempValide = lectureTemp > 0 && lectureTemp < 4095 && isfinite(temp);
 
     const int lumiere = map(analogRead(PIN_LIGHT), 0, 4095, 0, 100);
 
