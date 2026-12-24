@@ -1,6 +1,8 @@
 #pragma once
 
 constexpr int PIN_LED = 17;
+constexpr int PIN_VIBRATION = 27;
+constexpr int PIN_LIGHT = 33;
 
 constexpr int PIN_TFT_MOSI = 19;
 constexpr int PIN_TFT_SCLK = 18;
